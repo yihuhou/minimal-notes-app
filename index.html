@@ -3112,17 +3112,17 @@
       .project-progress-history { margin-left: 16px; margin-bottom: 13px; }
       .project-dashboard-empty { padding: 22px 16px; }
     }
-    .header-side { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
-    .header .header-calendars { display: flex; align-items: center; gap: 5px; }
-    .header-calendars button { min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--text-soft); font-size: 12px; white-space: nowrap; }
-    .header-calendars button:hover, .header-calendars button[aria-expanded="true"] { background: var(--panel-soft); border-color: var(--border-strong); color: var(--text); }
-    .header .header-count { display: grid; min-width: 0; padding: 0; border: 0; background: transparent; white-space: nowrap; }
-    .header-count strong { line-height: 1.15; }
+    .calendar-deck { touch-action: pan-y pinch-zoom; overscroll-behavior-x: contain; gap: 9px; }
+    .calendar-deck > .calendar-deck-page { min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
+    .calendar-deck-tabs { display: flex; gap: 14px; border-bottom: 1px solid var(--border); }
+    .calendar-deck-tabs button { padding: 0 1px; min-height: 35px; border-bottom: 2px solid transparent; color: var(--text-soft); font-size: 12px; white-space: nowrap; }
+    .calendar-deck-tabs button[aria-selected="true"] { border-color: currentColor; color: var(--text); font-weight: 600; }
+    .calendar-deck-tabs button:focus-visible, .calendar-deck-page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     .work-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
     .work-calendar-cell { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; min-height: 64px; padding: 5px; border: 1px solid var(--border); border-radius: 6px; text-align: left; }
     .work-calendar-cell.empty { visibility: hidden; }
     button.work-calendar-cell:hover, button.work-calendar-cell[aria-pressed="true"] { border-color: var(--border-strong); background: var(--panel-soft); }
-    .work-calendar-cell:focus-visible, .header-calendars button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .work-calendar-cell:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     .work-calendar-date, .work-calendar-more { font-size: 11px; line-height: 1.2; color: var(--text-soft); }
     .work-calendar-chip { display: block; min-width: 0; padding: 2px 4px; border-radius: 4px; border-left: 2px solid hsl(var(--work-hue) 47% 50%); background: hsl(var(--work-hue) 50% 91%); color: hsl(var(--work-hue) 56% 24%); font-size: 11px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .work-calendar-short { display: none; }
@@ -3130,9 +3130,6 @@
     .work-calendar-selection .work-calendar-chip { white-space: normal; overflow-wrap: anywhere; }
     .work-calendar-selection time { color: var(--text-soft); font-size: 12px; }
     @media (max-width: 540px) {
-      .header .header-side { display: contents; }
-      .header .header-count { grid-column: 2; grid-row: 1; }
-      .header .header-calendars { grid-column: 1 / -1; grid-row: 2; }
       .work-calendar-grid { gap: 3px; }
       .work-calendar-cell { padding: 3px 2px; min-height: 59px; }
       .work-calendar-cell .work-calendar-chip { font-size: 10px; padding: 2px; }
@@ -3149,46 +3146,50 @@
         <div class="title-block">
           <h1 id="todayHeading">Minimal Notes</h1>
         </div>
-        <div class="header-side">
-          <div class="header-calendars" role="group" aria-label="月历">
-            <button id="healthCalendarToggle" type="button" aria-expanded="false" aria-controls="healthCalendarPanel" title="展开健康月历">健康月历</button>
-            <button id="workCalendarToggle" type="button" aria-expanded="false" aria-controls="workCalendarPanel">工作月历</button>
-          </div>
-          <div class="counter header-count" aria-live="polite"><strong id="openCount">0</strong><span>未完成</span></div>
-        </div>
+        <button id="calendarDeckToggle" class="counter" type="button" aria-live="polite" aria-expanded="false" aria-controls="calendarDeck" title="展开月历">
+          <strong id="openCount">0</strong>
+          <span>未完成</span>
+        </button>
       </header>
 
-      <section id="healthCalendarPanel" class="health-calendar-panel" aria-labelledby="healthCalendarTitle" hidden>
-        <div class="health-calendar-head">
-          <div>
-            <h2 id="healthCalendarTitle" class="health-calendar-title" aria-live="polite">健康月历</h2>
-            <p id="healthCalendarMeta" class="health-calendar-meta">正在读取健康历史...</p>
+      <div id="calendarDeck" class="health-calendar-panel calendar-deck" hidden>
+        <div id="calendarDeckTabs" class="calendar-deck-tabs" role="tablist" aria-label="切换月历">
+          <button id="healthCalendarTab" type="button" role="tab" aria-selected="true" aria-controls="healthCalendarPanel">健康月历</button>
+          <button id="workCalendarTab" type="button" role="tab" aria-selected="false" aria-controls="workCalendarPanel" tabindex="-1">工作月历</button>
+        </div>
+        <section id="healthCalendarPanel" class="health-calendar-panel calendar-deck-page" role="tabpanel" aria-labelledby="healthCalendarTab" tabindex="0" hidden>
+          <div class="health-calendar-head">
+            <div>
+              <h2 id="healthCalendarTitle" class="health-calendar-title" aria-live="polite">健康月历</h2>
+              <p id="healthCalendarMeta" class="health-calendar-meta">正在读取健康历史...</p>
+            </div>
+            <div class="health-calendar-navigation" role="group" aria-label="切换健康月历月份">
+            <button id="healthCalendarPrevious" type="button" aria-label="查看上一个月" aria-controls="healthCalendarGrid" disabled>‹</button>
+            <button id="healthCalendarNext" type="button" aria-label="查看下一个月" aria-controls="healthCalendarGrid" disabled>›</button>
+            <button id="healthCalendarLatest" type="button" aria-controls="healthCalendarGrid" disabled>最新</button>
           </div>
-          <div class="health-calendar-navigation" role="group" aria-label="切换健康月历月份">
-          <button id="healthCalendarPrevious" type="button" aria-label="查看上一个月" aria-controls="healthCalendarGrid" disabled>‹</button>
-          <button id="healthCalendarNext" type="button" aria-label="查看下一个月" aria-controls="healthCalendarGrid" disabled>›</button>
-          <button id="healthCalendarLatest" type="button" aria-controls="healthCalendarGrid" disabled>最新</button>
-        </div>
-        </div>
-        <div id="healthCalendarGrid" class="health-calendar-grid" aria-live="polite"></div>
-        <div id="healthCalendarLegend" class="health-calendar-legend" aria-label="状态图例"></div>
-        <p id="healthCalendarNote" class="health-calendar-note"></p>
-      </section>
+          </div>
+          <div id="healthCalendarGrid" class="health-calendar-grid" aria-live="polite"></div>
+          <div id="healthCalendarLegend" class="health-calendar-legend" aria-label="状态图例"></div>
+          <p id="healthCalendarNote" class="health-calendar-note"></p>
+        </section>
 
-      <section id="workCalendarPanel" class="health-calendar-panel" aria-labelledby="workCalendarTitle" hidden>
-        <div class="health-calendar-head">
-          <h2 id="workCalendarTitle" class="health-calendar-title" aria-live="polite">工作月历</h2>
-          <div class="health-calendar-navigation" role="group" aria-label="切换工作月历月份">
-            <button id="workCalendarPrevious" type="button" aria-label="工作月历上一个月" disabled>‹</button>
-            <button id="workCalendarNext" type="button" aria-label="工作月历下一个月" disabled>›</button>
-            <button id="workCalendarLatest" type="button" aria-label="回到最近有论文进展的月份" disabled>最新</button>
+        <section id="workCalendarPanel" class="health-calendar-panel calendar-deck-page" role="tabpanel" aria-labelledby="workCalendarTab" tabindex="0" hidden>
+          <div class="health-calendar-head">
+            <h2 id="workCalendarTitle" class="health-calendar-title" aria-live="polite">工作月历</h2>
+            <div class="health-calendar-navigation" role="group" aria-label="切换工作月历月份">
+              <button id="workCalendarPrevious" type="button" aria-label="工作月历上一个月" disabled>‹</button>
+              <button id="workCalendarNext" type="button" aria-label="工作月历下一个月" disabled>›</button>
+              <button id="workCalendarLatest" type="button" aria-label="回到最近有论文进展的月份" disabled>最新</button>
+            </div>
           </div>
-        </div>
-        <p id="workCalendarStatus" class="health-calendar-meta" role="status"></p>
-        <button id="workCalendarRetry" class="ghost" type="button" hidden>重试</button>
-        <div id="workCalendarGrid" class="work-calendar-grid"></div>
-        <div id="workCalendarSelection" class="work-calendar-selection" aria-live="polite" hidden></div>
-      </section>
+          <p id="workCalendarStatus" class="health-calendar-meta" role="status"></p>
+          <button id="workCalendarRetry" class="ghost" type="button" hidden>重试</button>
+          <div id="workCalendarGrid" class="work-calendar-grid"></div>
+          <div id="workCalendarSelection" class="work-calendar-selection" aria-live="polite" hidden></div>
+        </section>
+
+      </div>
 
       <section id="healthSummary" class="health-summary" aria-label="健康小结" hidden>
         <div class="health-summary-main">
@@ -3779,7 +3780,12 @@
       const ideaPane = document.getElementById("ideaPane");
       const workspace = document.getElementById("workspace");
       const todayHeading = document.getElementById("todayHeading");
-      const healthCalendarToggle = document.getElementById("healthCalendarToggle");
+      const calendarDeck = document.getElementById("calendarDeck");
+      const calendarDeckToggle = document.getElementById("calendarDeckToggle");
+      const calendarDeckTabs = document.getElementById("calendarDeckTabs");
+      const healthCalendarTab = document.getElementById("healthCalendarTab");
+      const workCalendarTab = document.getElementById("workCalendarTab");
+      const calendarDeckState = { page: "health", touch: null, wheelX: 0, wheelAt: 0, wheelUsed: false };
       const healthCalendarPanel = document.getElementById("healthCalendarPanel");
       const healthCalendarTitle = document.getElementById("healthCalendarTitle");
       const healthCalendarMeta = document.getElementById("healthCalendarMeta");
@@ -3790,7 +3796,6 @@
       const healthCalendarNext = document.getElementById("healthCalendarNext");
       const healthCalendarLatest = document.getElementById("healthCalendarLatest");
       const workCalendar = { open: false, month: "", day: "" };
-      const workCalendarToggle = document.getElementById("workCalendarToggle");
       const workCalendarPanel = document.getElementById("workCalendarPanel");
       const workCalendarTitle = document.getElementById("workCalendarTitle");
       const workCalendarStatus = document.getElementById("workCalendarStatus");
@@ -3966,9 +3971,7 @@
         });
 
         addButton.addEventListener("click", addRecord);
-        if (healthCalendarToggle) {
-          healthCalendarToggle.addEventListener("click", toggleHealthCalendar);
-        }
+        bindCalendarDeck();
         if (healthCalendarPrevious) {
           healthCalendarPrevious.addEventListener("click", function () { changeHealthCalendarMonth(-1); });
         }
@@ -3978,7 +3981,6 @@
         if (healthCalendarLatest) {
           healthCalendarLatest.addEventListener("click", function () { changeHealthCalendarMonth(0); });
         }
-        workCalendarToggle.addEventListener("click", function () { setWorkCalendarOpen(!workCalendar.open); });
         workCalendarPrevious.addEventListener("click", function () { changeWorkCalendarMonth(-1); });
         workCalendarNext.addEventListener("click", function () { changeWorkCalendarMonth(1); });
         workCalendarLatest.addEventListener("click", function () { changeWorkCalendarMonth(0); });
@@ -4161,22 +4163,100 @@
           + weekdayLabels[date.getDay()];
       }
 
-      function toggleHealthCalendar() {
-        setHealthCalendarOpen(!state.healthCalendar.open);
+      function bindCalendarDeck() {
+        calendarDeckToggle.addEventListener("click", function () { setCalendarDeckOpen(calendarDeck.hidden); });
+        healthCalendarTab.addEventListener("click", function () { showCalendarDeckPage("health"); });
+        workCalendarTab.addEventListener("click", function () { showCalendarDeckPage("work"); });
+        calendarDeckTabs.addEventListener("keydown", function (event) {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { return; }
+          event.preventDefault();
+          const next = event.key === "Home" ? "health" : event.key === "End" ? "work" : calendarDeckState.page === "health" ? "work" : "health";
+          showCalendarDeckPage(next);
+          (next === "health" ? healthCalendarTab : workCalendarTab).focus();
+        });
+        calendarDeck.addEventListener("keydown", function (event) {
+          if (event.key !== "Escape") { return; }
+          event.preventDefault();
+          setCalendarDeckOpen(false);
+          calendarDeckToggle.focus();
+        });
+        calendarDeck.addEventListener("touchstart", function (event) {
+          const touch = event.touches.length === 1 && event.touches[0];
+          calendarDeckState.touch = touch ? { id: touch.identifier, x: touch.clientX, y: touch.clientY } : null;
+        }, { passive: true });
+        calendarDeck.addEventListener("touchcancel", function () { calendarDeckState.touch = null; }, { passive: true });
+        calendarDeck.addEventListener("touchend", function (event) {
+          const start = calendarDeckState.touch;
+          calendarDeckState.touch = null;
+          if (!start || event.touches.length) { return; }
+          const touch = Array.from(event.changedTouches).find(function (item) { return item.identifier === start.id; });
+          if (!touch) { return; }
+          const dx = touch.clientX - start.x;
+          const dy = touch.clientY - start.y;
+          if (Math.abs(dx) < 42 || Math.abs(dx) < Math.abs(dy) * 1.5) { return; }
+          if (event.cancelable) { event.preventDefault(); }
+          switchCalendarDeckByDirection(dx < 0 ? 1 : -1);
+        }, { passive: false });
+        calendarDeck.addEventListener("wheel", function (event) {
+          if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.5) { return; }
+          if (event.cancelable) { event.preventDefault(); }
+          const now = performance.now();
+          if (!calendarDeckState.wheelAt || now - calendarDeckState.wheelAt > 200) {
+            calendarDeckState.wheelX = 0;
+            calendarDeckState.wheelUsed = false;
+          }
+          calendarDeckState.wheelAt = now;
+          if (calendarDeckState.wheelUsed) { return; }
+          const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? calendarDeck.clientWidth : 1;
+          calendarDeckState.wheelX += event.deltaX * scale;
+          if (Math.abs(calendarDeckState.wheelX) >= 36) {
+            calendarDeckState.wheelUsed = true;
+            switchCalendarDeckByDirection(calendarDeckState.wheelX > 0 ? 1 : -1);
+          }
+        }, { passive: false });
+      }
+
+      function setCalendarDeckOpen(open) {
+        calendarDeck.hidden = !open;
+        calendarDeckToggle.setAttribute("aria-expanded", String(open));
+        calendarDeckToggle.title = open ? "收起月历" : "展开月历";
+        updateCalendarDeckLabel();
+        if (open) {
+          showCalendarDeckPage(calendarDeckState.page);
+        } else {
+          calendarDeckState.touch = null;
+          calendarDeckState.wheelAt = 0;
+          setHealthCalendarOpen(false);
+          setWorkCalendarOpen(false);
+        }
+      }
+
+      function switchCalendarDeckByDirection(direction) {
+        if (direction > 0 && calendarDeckState.page === "health") { showCalendarDeckPage("work"); }
+        else if (direction < 0 && calendarDeckState.page === "work") { showCalendarDeckPage("health"); }
+      }
+
+      function showCalendarDeckPage(page) {
+        if (calendarDeck.hidden) { return; }
+        const showWork = page === "work";
+        const oldPage = showWork ? healthCalendarPanel : workCalendarPanel;
+        const oldTab = showWork ? healthCalendarTab : workCalendarTab;
+        const needsFocus = oldPage.contains(document.activeElement) || document.activeElement === oldTab;
+        calendarDeckState.page = page;
+        healthCalendarTab.setAttribute("aria-selected", String(!showWork));
+        workCalendarTab.setAttribute("aria-selected", String(showWork));
+        healthCalendarTab.tabIndex = showWork ? -1 : 0;
+        workCalendarTab.tabIndex = showWork ? 0 : -1;
+        if (state.healthCalendar.open !== !showWork) { setHealthCalendarOpen(!showWork); }
+        if (workCalendar.open !== showWork) { setWorkCalendarOpen(showWork); }
+        if (needsFocus) { (showWork ? workCalendarTab : healthCalendarTab).focus({ preventScroll: true }); }
       }
 
       function setHealthCalendarOpen(open) {
         const shouldOpen = Boolean(open);
         const opening = shouldOpen && !state.healthCalendar.open;
-        if (shouldOpen && workCalendar.open) { setWorkCalendarOpen(false); }
         state.healthCalendar.open = shouldOpen;
-        if (!healthCalendarPanel || !healthCalendarToggle) {
-          return;
-        }
-
-        healthCalendarPanel.hidden = !state.healthCalendar.open;
-        healthCalendarToggle.setAttribute("aria-expanded", String(state.healthCalendar.open));
-        healthCalendarToggle.title = state.healthCalendar.open ? "收起健康月历" : "展开健康月历";
+        healthCalendarPanel.hidden = !shouldOpen;
 
         if (opening && !state.healthCalendar.loading) {
           if (!state.healthCalendar.payload) {
@@ -4194,7 +4274,6 @@
       function setWorkCalendarOpen(open) {
         workCalendar.open = open;
         workCalendarPanel.hidden = !open;
-        workCalendarToggle.setAttribute("aria-expanded", String(open));
         if (!open) {
           workCalendar.day = "";
           workCalendarGrid.replaceChildren();
@@ -4202,7 +4281,6 @@
           workCalendarSelection.hidden = true;
           return;
         }
-        if (state.healthCalendar.open) { setHealthCalendarOpen(false); }
         renderWorkCalendar();
         if (workCalendarCanRead()) { loadProjectProgress(); }
       }
@@ -7790,7 +7868,8 @@
         clearUpcomingTasksCache();
         clearProjectProgressCache();
         resetProjectProgress();
-        setWorkCalendarOpen(false);
+        calendarDeckState.page = "health";
+        setCalendarDeckOpen(false);
         workCalendar.month = "";
         state.remote.sessionId += 1;
         healthSummaryLoadId += 1;
@@ -12162,15 +12241,20 @@
         return { complete: true, count: countUpcomingTasks(state.records, new Date()) };
       }
 
+      function updateCalendarDeckLabel(upcoming) {
+        const count = upcoming || getUpcomingTaskCountState();
+        calendarDeckToggle.setAttribute("aria-label", (count.complete
+          ? "7天内及逾期未完成事项 " + count.count + " 项" + (count.cached ? "（缓存，待同步）" : "")
+          : "7天内及逾期事项尚未完整加载") + "，" + (calendarDeck.hidden ? "展开月历" : "收起月历"));
+      }
+
       function renderSummary(visible) {
         const currentStats = getCurrentStatsForDisplay();
         const upcoming = getUpcomingTaskCountState();
         const totalVisibleCount = Number(currentStats.activeRecords || 0);
         openCount.textContent = upcoming.complete ? String(upcoming.count) : "…";
         openCount.title = upcoming.cached ? "根据已缓存事项按今天重算，等待同步确认" : "";
-        healthCalendarToggle.setAttribute("aria-label", upcoming.complete
-          ? "7天内及逾期未完成事项 " + upcoming.count + " 项" + (upcoming.cached ? "（缓存，待同步）" : "") + "，点击切换健康月历"
-          : "7天内及逾期事项尚未完整加载，点击切换健康月历");
+        updateCalendarDeckLabel(upcoming);
         renderJournalMilestone(currentStats);
         const journalAchievementModel = renderJournalAchievements(currentStats);
 

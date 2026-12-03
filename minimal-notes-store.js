@@ -12,6 +12,7 @@
   "use strict";
 
   const SCHEMA_VERSION = 4;
+  const SNAPSHOT_KINDS = ["minutes", "journal", "completed"];
   const RECORD_TYPES = ["todo", "meeting", "deadline", "idea", "journal"];
   const REVISION_ENCODING = "full";
   const DEFAULT_SNAPSHOT_POLICY = {
@@ -998,8 +999,21 @@
         source.journalEditWindowHours,
         DEFAULT_SNAPSHOT_POLICY.journalEditWindowHours
       ),
-      completedAgeDays: positiveInteger(source.completedAgeDays, DEFAULT_SNAPSHOT_POLICY.completedAgeDays)
+      completedAgeDays: positiveInteger(source.completedAgeDays, DEFAULT_SNAPSHOT_POLICY.completedAgeDays),
+      ...(source.minutesAgeDays > 0 ? {
+        minutesAgeDays: positiveInteger(source.minutesAgeDays, 7),
+        minBatchBytes: positiveInteger(source.minBatchBytes, 32 * 1024)
+      } : {})
     };
+  }
+
+  function snapshotPolicyForManifest(manifest) {
+    const policy = manifest.snapshotPolicy || {};
+    // A still-open older v4 client may have normalized away the new policy fields.
+    if (!policy.minutesAgeDays && (manifest.snapshots || []).some(part => part.browseKind === "minutes")) {
+      return normalizeSnapshotPolicy(Object.assign({ minutesAgeDays: 7 }, policy));
+    }
+    return normalizeSnapshotPolicy(policy);
   }
 
   function isGTeacherRecord(record) {
@@ -1146,8 +1160,59 @@
     return normalizeCurrentStats(stats);
   }
 
+  function parseMinutesTiming(source, kind) {
+    const parts = String(source || "").split(/[;；]/).map(function (part) { return part.trim(); });
+    const valueFor = function (key) {
+      const values = parts.filter(function (part) { return part.startsWith(key + "="); })
+        .map(function (part) { return part.slice(key.length + 1).trim(); });
+      return values.length === 1 ? values[0] : "";
+    };
+    const rawAt = valueFor("精确发生时间");
+    const time = rawAt.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/);
+    let occurrenceAt = null;
+    if (time) {
+      const date = new Date(time[1] + "T12:00:00Z");
+      const zone = time[5];
+      const zoneValid = zone === "Z" || (Number(zone.slice(1, 3)) <= 23 && Number(zone.slice(4, 6)) <= 59);
+      if (!Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === time[1]
+        && Number(time[2]) <= 23 && Number(time[3]) <= 59 && Number(time[4] || 0) <= 59
+        && zoneValid && Number.isFinite(Date.parse(rawAt))) { occurrenceAt = rawAt; }
+    }
+    const rawDuration = valueFor("录音总时长秒");
+    const duration = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(rawDuration) ? Number(rawDuration) : NaN;
+    const durationSeconds = Number.isFinite(duration) && duration >= 0 ? duration : null;
+    const rawDiscussionSpan = valueFor("讨论跨度秒");
+    const discussionSpan = /^\d+$/.test(rawDiscussionSpan) ? Number(rawDiscussionSpan) : NaN;
+    const precisionKey = "发生时间精度", approximateKey = "发生时间约数";
+    const countFor = function (key) { return parts.filter(function (part) { return part.startsWith(key + "="); }).length; };
+    const rawPrecision = valueFor(precisionKey), rawApproximate = valueFor(approximateKey);
+    const sourcePrecision = occurrenceAt ? (time[4] === undefined ? "minute" : "second") : "date";
+    const occurrencePrecision = countFor(precisionKey) === 1 && ["date", "minute", "second"].includes(rawPrecision)
+      && rawPrecision === sourcePrecision ? rawPrecision : null;
+    const occurrenceApproximate = countFor(approximateKey) === 1 && ["true", "false"].includes(rawApproximate)
+      ? rawApproximate === "true" : null;
+    if ((countFor(precisionKey) > 0 && occurrencePrecision === null)
+      || (countFor(approximateKey) > 0 && occurrenceApproximate === null)) { occurrenceAt = null; }
+    return { occurrenceAt: occurrenceAt, durationSeconds: durationSeconds, occurrencePrecision: occurrencePrecision, occurrenceApproximate: occurrenceApproximate,
+      ...(kind === "讨论" ? { discussionSpanSeconds: Number.isSafeInteger(discussionSpan) ? discussionSpan : null } : {}) };
+  }
+
+  function parseMinutesRecord(record) {
+    if (!record || record.type !== "idea") return null;
+    const match = String(record.text || "").replace(/\r\n/g, "\n").match(
+      /^【纪要】([^\n]+)\n发生日期：(\d{4}-\d{2}-\d{2})\n纪要类型：(录音|谈话|日程|邮件|讨论)\n关联日程：([^\n]*)\n来源说明：([^\n]*)\n(?:核实状态：(未核实|已核实)\n)?\n([\s\S]+)$/
+    );
+    if (!match) return null;
+    const date = new Date(match[2] + "T12:00:00Z");
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== match[2]) return null;
+    const timing = parseMinutesTiming(match[5], match[3]);
+    return { title: match[1], date: match[2], kind: match[3], meetingId: match[4], source: match[5],
+      verification: match[6] || "未核实", body: match[7], ...timing };
+  }
+
   function snapshotBrowseKind(record) {
     const type = normalizeRecordType(record && record.type);
+    if (type === "idea" && parseMinutesRecord(record)) return "minutes";
     if (type === "journal") {
       return "journal";
     }
@@ -1188,6 +1253,15 @@
   }
 
   function snapshotSortAt(record) {
+    const minute = parseMinutesRecord(record);
+    if (minute) {
+      // The list groups by the declared event day, even for late imports.
+      // Within that day timed entries precede date-only entries when browsing newest first.
+      const offset = minute.occurrenceAt
+        ? new Date(Date.parse(minute.occurrenceAt) + 8 * 3600000).toISOString().slice(11, 23)
+        : "";
+      return minute.date + (offset ? "T" + offset + "+08:00" : "");
+    }
     if (snapshotBrowseKind(record) === "completed") {
       return normalizeIso(record && record.completedAt,
         normalizeIso(record && record.headRevisionAt,
@@ -1212,7 +1286,7 @@
       open: false,
       records: clone(items)
     };
-    const normalizedBrowseKind = ["journal", "completed"].includes(browseKind)
+    const normalizedBrowseKind = SNAPSHOT_KINDS.includes(browseKind)
       ? browseKind
       : inferSnapshotBrowseKind(items);
     if (normalizedBrowseKind) {
@@ -1240,7 +1314,7 @@
     const bytes = utf8Bytes(text).length;
     return {
       path: pathValue,
-      browseKind: ["journal", "completed"].includes(envelope.browseKind)
+      browseKind: SNAPSHOT_KINDS.includes(envelope.browseKind)
         ? envelope.browseKind
         : inferSnapshotBrowseKind(envelope.records),
       open: false,
@@ -1276,6 +1350,14 @@
         sortAt: snapshotSortAt(record)
       };
     }
+    if (policy.minutesAgeDays && parseMinutesRecord(record)) {
+      const revisedAt = latestIso([record.headRevisionAt, record.updatedAt], canonical.createdAt);
+      return {
+        eligible: Date.parse(revisedAt) <= nowMs - policy.minutesAgeDays * 86400000,
+        reason: "minutes-revision-age",
+        sortAt: snapshotSortAt(record)
+      };
+    }
     const completedTypes = ["todo", "meeting", "deadline"];
     if (!completedTypes.includes(canonical.type) || !canonical.completed || canonical.recurrence) {
       return { eligible: false, reason: "active", sortAt: snapshotSortAt(record) };
@@ -1290,15 +1372,53 @@
   }
 
   function nextSnapshotSequence(manifest, month, browseKind) {
-    const kindPath = ["journal", "completed"].includes(browseKind)
+    const kindPath = SNAPSHOT_KINDS.includes(browseKind)
       ? browseKind + "/"
       : "";
     const pattern = new RegExp("/snapshots/" + kindPath
-      + month.replace("-", "\\-") + "-(\\d{3})\\.json$");
+      + month.replace("-", "\\-") + "-(\\d{3,})\\.json$");
     return (manifest.snapshots || []).reduce(function (current, descriptor) {
       const match = String(descriptor.path || "").match(pattern);
       return match ? Math.max(current, Number.parseInt(match[1], 10)) : current;
     }, 0) + 1;
+  }
+
+  function selectSnapshotCandidates(hot, policy, now, completedAtByRecordId, force) {
+    let beforeHotBytes = jsonBytes(hot);
+    if (!force && (!policy.enabled || beforeHotBytes <= policy.triggerBytes)) return [];
+    const candidates = [];
+    (hot.records || []).forEach(function (record) {
+      const snapshotRecord = snapshotRecordWithBrowseMetadata(record, completedAtByRecordId);
+      const eligibility = getSnapshotEligibility(snapshotRecord, {
+        now: now,
+        snapshotPolicy: policy
+      });
+      if (eligibility.eligible) {
+        candidates.push({
+          record: snapshotRecord,
+          browseKind: snapshotBrowseKind(snapshotRecord),
+          reason: eligibility.reason,
+          sortAt: eligibility.sortAt
+        });
+      }
+    });
+
+    if (!policy.minBatchBytes) return candidates;
+    const chosen = [];
+    let remaining = hot;
+    for (const kind of SNAPSHOT_KINDS) {
+      const group = candidates.filter(item => item.browseKind === kind);
+      if (!group.length) continue;
+      const ids = new Set(group.map(item => item.record.id));
+      const reduced = Object.assign({}, remaining, { records: remaining.records.filter(record => !ids.has(record.id)) });
+      const reducedBytes = jsonBytes(reduced);
+      if (beforeHotBytes - reducedBytes < policy.minBatchBytes) continue;
+      chosen.push(...group);
+      remaining = reduced;
+      beforeHotBytes = reducedBytes;
+      if (beforeHotBytes <= policy.triggerBytes) break;
+    }
+    return chosen;
   }
 
   function archiveEligibleHotRecords(layout, options) {
@@ -1311,7 +1431,7 @@
     const recordIndex = getLayoutRecordIndex(next);
     next.recordIndex = recordIndex;
     const now = normalizeIso(opts.now, new Date().toISOString());
-    const previousPolicy = normalizeSnapshotPolicy(manifest.snapshotPolicy);
+    const previousPolicy = snapshotPolicyForManifest(manifest);
     const policy = normalizeSnapshotPolicy(Object.assign(
       {},
       previousPolicy,
@@ -1319,30 +1439,22 @@
     ));
     const beforeHotText = jsonText(hot);
     const beforeHotBytes = utf8Bytes(beforeHotText).length;
-    const shouldArchive = opts.force === true
-      || (policy.enabled && beforeHotBytes > policy.triggerBytes);
     const completeBefore = hasCompleteSnapshotFiles(next);
     const activeBefore = completeBefore
       ? collectLayoutSnapshots(next).concat(hot.records || [])
       : [];
     const completedAtByRecordId = latestCompletedAtByRecordId(collectLayoutRevisions(next));
-    const candidates = [];
-    if (shouldArchive) {
-      (hot.records || []).forEach(function (record) {
-        const snapshotRecord = snapshotRecordWithBrowseMetadata(record, completedAtByRecordId);
-        const eligibility = getSnapshotEligibility(snapshotRecord, {
-          now: now,
-          snapshotPolicy: policy
-        });
-        if (eligibility.eligible) {
-          candidates.push({
-            record: snapshotRecord,
-            browseKind: snapshotBrowseKind(snapshotRecord),
-            reason: eligibility.reason,
-            sortAt: eligibility.sortAt
-          });
-        }
+    const candidates = selectSnapshotCandidates(hot, policy, now, completedAtByRecordId, opts.force);
+    if (manifest.recordIndexLayout) {
+      const missing = candidates.filter(function (candidate) {
+        const part = findRecordIndexDescriptor(manifest, candidate.record.id);
+        return part && !next.files[part.path];
       });
+      if (missing.length) {
+        const error = new Error("Archive candidates require their current index entries.");
+        error.missingRecordIndexIds = missing.map(candidate => candidate.record.id);
+        throw error;
+      }
     }
     candidates.sort(function (left, right) {
       return String(left.browseKind || "").localeCompare(String(right.browseKind || ""))
@@ -1367,7 +1479,7 @@
       groups.push(current);
     }
     candidates.forEach(function (candidate) {
-      const month = shardMonth(candidate.sortAt, now.slice(0, 7));
+      const month = candidate.browseKind === "minutes" ? candidate.sortAt.slice(0, 7) : shardMonth(candidate.sortAt, now.slice(0, 7));
       if (!current || current.browseKind !== candidate.browseKind || current.month !== month) {
         startGroup(candidate.browseKind, month);
       }
@@ -1525,7 +1637,7 @@
     records.forEach(function (record) {
       const browseKind = snapshotBrowseKind(record);
       const sortAt = snapshotSortAt(record);
-      const month = shardMonth(sortAt, now.slice(0, 7));
+      const month = browseKind === "minutes" ? sortAt.slice(0, 7) : shardMonth(sortAt, now.slice(0, 7));
       if (!current || current.browseKind !== browseKind || current.month !== month) {
         startGroup(browseKind, month);
       }
@@ -1962,7 +2074,7 @@
         if (file.open || file.generation !== layout.manifest.generation || expected.mutable) {
           errors.push("Snapshot envelope must be immutable and match the manifest generation: " + path + ".");
         }
-        const descriptorBrowseKind = ["journal", "completed"].includes(expected.browseKind)
+        const descriptorBrowseKind = SNAPSHOT_KINDS.includes(expected.browseKind)
           ? expected.browseKind
           : "";
         if (descriptorBrowseKind) {
@@ -2902,6 +3014,10 @@
     getLayoutRecordIndex: getLayoutRecordIndex,
     hashState: hashState,
     getSnapshotEligibility: getSnapshotEligibility,
+    parseMinutesRecord: parseMinutesRecord,
+    parseMinutesTiming: parseMinutesTiming,
+    selectSnapshotCandidates: selectSnapshotCandidates,
+    snapshotPolicyForManifest: snapshotPolicyForManifest,
     jsonBytes: jsonBytes,
     jsonText: jsonText,
     layoutFromFiles: layoutFromFiles,

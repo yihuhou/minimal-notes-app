@@ -3427,7 +3427,7 @@
     </div>
   </div>
 
-  <script src="minimal-notes-store.js?v=20261013-partial-stats"></script>
+  <script src="minimal-notes-store.js?v=20261203-minutes-archive"></script>
   <script src="minimal-notes-cache.js?v=20260924-journal-stats"></script>
   <script src="vendor/solarlunar-3.1.0.min.js"></script>
   <script src="minimal-notes-birthdays.js?v=20261103"></script>
@@ -3872,6 +3872,7 @@
       let searchRenderTimer = null;
       let searchComposing = false;
       let backgroundRenderTimer = null;
+      let hotCapacityCache = null;
       const journalTextHtmlCache = new WeakMap();
       const recordDateSearchCache = new WeakMap();
       const RECORD_LIST_PAGE_SIZE = 40;
@@ -4004,6 +4005,7 @@
           }
           state.filter = nextFilter;
           render();
+          if (nextFilter === "minutes" && !state.search) loadFirstMinutesSnapshot();
           if (nextFilter === "projects") { loadProjectProgress(); }
           if (state.search) {
             queueSnapshotSearch();
@@ -6086,57 +6088,7 @@
 
       // Minutes use the existing idea/text contract so v3 clients and v4 hashes
       // preserve every field without learning another record type or schema.
-      function isMinutesDate(value) {
-        return /^\d{4}-\d{2}-\d{2}$/.test(value)
-          && isValidDate(value + "T12:00:00Z")
-          && new Date(value + "T12:00:00Z").toISOString().slice(0, 10) === value;
-      }
-
-      function parseMinutesTiming(source, kind) {
-        const parts = String(source || "").split(/[;；]/).map(function (part) { return part.trim(); });
-        const valueFor = function (key) {
-          const values = parts.filter(function (part) { return part.startsWith(key + "="); })
-            .map(function (part) { return part.slice(key.length + 1).trim(); });
-          return values.length === 1 ? values[0] : "";
-        };
-        const rawAt = valueFor("精确发生时间");
-        const time = rawAt.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/);
-        let occurrenceAt = null;
-        if (time) {
-          const date = new Date(time[1] + "T12:00:00Z");
-          const zone = time[5];
-          const zoneValid = zone === "Z" || (Number(zone.slice(1, 3)) <= 23 && Number(zone.slice(4, 6)) <= 59);
-          if (!Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === time[1]
-            && Number(time[2]) <= 23 && Number(time[3]) <= 59 && Number(time[4] || 0) <= 59
-            && zoneValid && Number.isFinite(Date.parse(rawAt))) { occurrenceAt = rawAt; }
-        }
-        const rawDuration = valueFor("录音总时长秒");
-        const duration = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(rawDuration) ? Number(rawDuration) : NaN;
-        const durationSeconds = Number.isFinite(duration) && duration >= 0 ? duration : null;
-        const rawDiscussionSpan = valueFor("讨论跨度秒");
-        const discussionSpan = /^\d+$/.test(rawDiscussionSpan) ? Number(rawDiscussionSpan) : NaN;
-        const precisionKey = "发生时间精度", approximateKey = "发生时间约数";
-        const countFor = function (key) { return parts.filter(function (part) { return part.startsWith(key + "="); }).length; };
-        const rawPrecision = valueFor(precisionKey), rawApproximate = valueFor(approximateKey);
-        const sourcePrecision = occurrenceAt ? (time[4] === undefined ? "minute" : "second") : "date";
-        const occurrencePrecision = countFor(precisionKey) === 1 && ["date", "minute", "second"].includes(rawPrecision)
-          && rawPrecision === sourcePrecision ? rawPrecision : null;
-        const occurrenceApproximate = countFor(approximateKey) === 1 && ["true", "false"].includes(rawApproximate)
-          ? rawApproximate === "true" : null;
-        if ((countFor(precisionKey) > 0 && occurrencePrecision === null)
-          || (countFor(approximateKey) > 0 && occurrenceApproximate === null)) { occurrenceAt = null; }
-        return { occurrenceAt: occurrenceAt, durationSeconds: durationSeconds, occurrencePrecision: occurrencePrecision, occurrenceApproximate: occurrenceApproximate,
-          ...(kind === "讨论" ? { discussionSpanSeconds: Number.isSafeInteger(discussionSpan) ? discussionSpan : null } : {}) };
-      }
-
-      function parseMinutesRecord(record) {
-        if (!record || record.type !== "idea") { return null; }
-        const match = String(record.text || "").replace(/\r\n/g, "\n").match(
-          /^【纪要】([^\n]+)\n发生日期：(\d{4}-\d{2}-\d{2})\n纪要类型：(录音|谈话|日程|邮件|讨论)\n关联日程：([^\n]*)\n来源说明：([^\n]*)\n(?:核实状态：(未核实|已核实)\n)?\n([\s\S]+)$/
-        );
-        if (!match || !isMinutesDate(match[2])) { return null; }
-        return { title: match[1], date: match[2], kind: match[3], meetingId: match[4], source: match[5], verification: match[6] || "未核实", body: match[7], ...parseMinutesTiming(match[5], match[3]) };
-      }
+      function parseMinutesRecord(record) { return RECORDS_STORE.parseMinutesRecord(record); }
 
       function isMinutesRecord(record) { return Boolean(parseMinutesRecord(record)); }
 
@@ -8405,7 +8357,7 @@
         const descriptorMatches = (!manifest.hot.contentHash || actualHash === manifest.hot.contentHash)
           && (!Number(manifest.hot.bytes) || actualBytes === Number(manifest.hot.bytes));
         const policy = manifest.snapshotPolicy
-          ? RECORDS_STORE.normalizeSnapshotPolicy(manifest.snapshotPolicy)
+          ? RECORDS_STORE.snapshotPolicyForManifest(manifest)
           : null;
         const strictMetadata = Boolean((manifest.snapshots || []).length || (policy && policy.enabled));
         if (descriptorMatches && (!strictMetadata || descriptorComplete)) {
@@ -8519,6 +8471,12 @@
         const remoteHot = state.remote.hot || {};
         const hotIds = new Set((remoteHot.records || []).map(function (record) { return record.id; }));
         const tombstoneIds = new Set((remoteHot.tombstones || []).map(function (entry) { return entry.recordId; }));
+        const loadedMinuteIds = descriptors.filter(part => part.browseKind === "minutes")
+          .flatMap(part => state.snapshots.recordIdsByPath[part.path] || []);
+        if (loadedMinuteIds.length) {
+          await loadRecordIndexEntries(manifest, loadedMinuteIds);
+          assertRemoteSession(sessionId);
+        }
         Object.keys(state.snapshots.loadedPaths).forEach(function (pathValue) {
           const descriptor = nextByPath.get(pathValue);
           if (!descriptor || state.snapshots.loadedPaths[pathValue] !== String(descriptor.contentHash || "")) {
@@ -8565,6 +8523,7 @@
           return String(record.headRevisionId || "") !== String(indexEntry.headRevisionId);
         });
         state.snapshots.error = "";
+        loadFirstMinutesSnapshot();
         return hotProjectionBefore !== getRecordsSnapshot(getHotRecordsFromState());
       }
 
@@ -8659,10 +8618,10 @@
           && new TextEncoder().encode(text).length !== Number(descriptor.bytes)) {
           throw new Error("snapshot 缓存 bytes 不一致");
         }
-        const descriptorBrowseKind = ["journal", "completed"].includes(descriptor.browseKind)
+        const descriptorBrowseKind = ["minutes", "journal", "completed"].includes(descriptor.browseKind)
           ? descriptor.browseKind
           : "";
-        const envelopeBrowseKind = ["journal", "completed"].includes(envelope.browseKind)
+        const envelopeBrowseKind = ["minutes", "journal", "completed"].includes(envelope.browseKind)
           ? envelope.browseKind
           : "";
         if (descriptorBrowseKind && envelopeBrowseKind !== descriptorBrowseKind) {
@@ -8686,6 +8645,7 @@
         const hasInlineIndex = Boolean(manifest && manifest.recordIndex
           && typeof manifest.recordIndex === "object");
         const conflictIds = candidates.filter(function (record) {
+          if (descriptor.browseKind === "minutes") return true;
           return Object.keys(state.snapshots.recordIdsByPath).some(function (pathValue) {
             return pathValue !== descriptor.path
               && (state.snapshots.recordIdsByPath[pathValue] || []).includes(record.id);
@@ -8810,6 +8770,7 @@
         const hasTypeCounts = Object.keys(typeCounts).length > 0;
         const filter = opts.filter || state.filter;
         const browseKind = descriptor && descriptor.browseKind;
+        if (!opts.includeAllTypes && browseKind === "minutes") return filter === "minutes";
         if (!opts.includeAllTypes && hasTypeCounts && filter === "minutes" && Number(typeCounts.idea || 0) <= 0) { return false; }
         if (!opts.includeAllTypes && filter === "journal" && browseKind === "completed") {
           return false;
@@ -8951,6 +8912,15 @@
         if (token === state.snapshots.searchToken) {
           state.snapshots.searchInFlight = false;
           queueBackgroundRender();
+        }
+      }
+
+      function loadFirstMinutesSnapshot() {
+        if (state.filter !== "minutes" || state.remote.temporary || state.search) return;
+        const first = state.snapshots.descriptors.find(part => part.browseKind === "minutes");
+        if (first && state.snapshots.loadedPaths[first.path] !== first.contentHash
+          && !state.snapshots.failedPaths[first.path]) {
+          loadSnapshotDescriptor(first).catch(function () { /* The list offers a retry. */ });
         }
       }
 
@@ -10139,8 +10109,11 @@
           if ((!remoteRecord && (!baseline || !snapshotRecordContentEqual(record, baseline)))
             || (remoteRecord && !snapshotRecordContentEqual(record, remoteRecord))) {
             ids.add(record.id);
+            const canonical = RECORDS_STORE.canonicalizeRecord(record);
+            predictedById.set(record.id, Object.assign(canonical, {
+              headRevisionId: record.headRevisionId || "", headRevisionAt: now
+            }));
           }
-          predictedById.set(record.id, record);
         });
         const remoteTombstones = new Map((hot.tombstones || []).map(function (entry) {
           return [entry.recordId, entry];
@@ -10155,21 +10128,13 @@
           predictedById.delete(entry.recordId);
         });
         const policy = manifest.snapshotPolicy
-          ? RECORDS_STORE.normalizeSnapshotPolicy(manifest.snapshotPolicy)
+          ? RECORDS_STORE.snapshotPolicyForManifest(manifest)
           : null;
         if (policy && policy.enabled) {
           const predictedHot = Object.assign({}, hot, { records: Array.from(predictedById.values()) });
-          if (RECORDS_STORE.jsonBytes(predictedHot) > policy.triggerBytes) {
-            predictedHot.records.forEach(function (record) {
-              const eligibility = RECORDS_STORE.getSnapshotEligibility(record, {
-                now: now,
-                snapshotPolicy: policy
-              });
-              if (eligibility.eligible) {
-                ids.add(record.id);
-              }
-            });
-          }
+          RECORDS_STORE.selectSnapshotCandidates(predictedHot, policy, now).forEach(function (candidate) {
+            ids.add(candidate.record.id);
+          });
         }
         return Array.from(ids).sort();
       }
@@ -10422,10 +10387,21 @@
             applyIdeaPaneDraftToRecords(recordsSnapshot.records, activeIdeaDraft);
             const syncedAt = new Date().toISOString();
             const payload = buildRecordsPayload({ syncedAt: syncedAt }, recordsSnapshot);
-            const reconciled = RECORDS_STORE.reconcileV3Payload(remote.layout, payload, {
-              now: syncedAt,
-              baseRecordById: state.snapshots.baseRecordsById
-            });
+            const options = { now: syncedAt, baseRecordById: state.snapshots.baseRecordsById };
+            let reconciled;
+            try {
+              reconciled = RECORDS_STORE.reconcileV3Payload(remote.layout, payload, options);
+            } catch (error) {
+              if (!error.missingRecordIndexIds) throw error;
+              // Merging current heads and tombstones can change the projected batch size.
+              const layout = remote.layout;
+              const extra = await loadRecordIndexEntries(layout.manifest, error.missingRecordIndexIds,
+                { ref: remote.expectedHeadOid });
+              assertRemoteSession(sessionId);
+              const complete = RECORDS_STORE.layoutFromFiles(layout.manifestPath, layout.manifest,
+                Object.assign({}, layout.files, extra));
+              reconciled = RECORDS_STORE.reconcileV3Payload(complete, payload, options);
+            }
             if (!(reconciled.repairedRecordIds || []).length
               && !reconciled.newRevisions.length
               && v4CommitPayloadContentEqual(remote.payload, reconciled.payload)) {
@@ -18298,7 +18274,9 @@
           return null;
         }
 
-        let text = typeof record.text === "string" ? record.text.trim() : "";
+        const sourceText = typeof record.text === "string" ? record.text : "";
+        let text = sourceText.trim();
+        if (text !== sourceText && isMinutesRecord(record)) text = sourceText;
         if (!text) {
           return null;
         }
@@ -18639,6 +18617,31 @@
         return "手动检查同步文件更新";
       }
 
+      function getHotCapacitySummary(hot, manifest) {
+        if (!hot) return "hot 已超警戒线";
+        const minute = Math.floor(Date.now() / 60000);
+        if (hotCapacityCache && hotCapacityCache.hot === hot && hotCapacityCache.minute === minute) {
+          return hotCapacityCache.text;
+        }
+        const names = { minutes: "纪要", journal: "日记", idea: "想法", todo: "待办", meeting: "日程", deadline: "截止" };
+        const policy = RECORDS_STORE.snapshotPolicyForManifest(manifest);
+        const now = new Date().toISOString(), groups = {};
+        for (const record of hot.records || []) {
+          const kind = isMinutesRecord(record) ? "minutes" : record.type;
+          const group = groups[kind] || (groups[kind] = { total: 0, eligible: 0 });
+          const bytes = RECORDS_STORE.jsonBytes(record);
+          group.total += bytes;
+          if (RECORDS_STORE.getSnapshotEligibility(record, { now, snapshotPolicy: policy }).eligible) {
+            group.eligible += bytes;
+          }
+        }
+        const detail = Object.entries(groups).map(([kind, group]) =>
+          names[kind] + " " + Math.ceil(group.total / 1024) + "/" + Math.ceil(group.eligible / 1024));
+        const text = "hot 已超警戒线，各类记录约占/可归档 KiB：" + detail.join("，");
+        hotCapacityCache = { hot, minute, text };
+        return text;
+      }
+
       function getStorageStatusText() {
         if (state.localSaveError) {
           return state.localSaveError;
@@ -18647,7 +18650,7 @@
           const backupText = getCloudBackupStatusText();
           const oversizeText = state.remote.manifest && state.remote.manifest.hot
             && state.remote.manifest.hot.oversize
-            ? "hot 已超警戒线"
+            ? getHotCapacitySummary(state.remote.hot, state.remote.manifest)
             : "";
           const suffixParts = [backupText, oversizeText].filter(Boolean);
           const suffix = suffixParts.length ? "；" + suffixParts.join("；") : "";

@@ -6257,13 +6257,17 @@ SOFTWARE.
 
       function renderMinutesInline(text) {
         const source = String(text || "");
-        const pattern = /(\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|\$(?![\s$])((?:[^$\\\n]|\\[^\n])+?)\$(?![$\d]))|\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+        const pattern = /(\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|\$(?![\s$])((?:[^$\\\n]|\\[^\n])+?)\$(?![$\d]))|\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(?<![A-Za-z0-9*])\*(?![\s*])([^*\n]+?)(?<![\\\s])\*(?![A-Za-z0-9*])/g;
         const parts = [];
         let previous = 0, match;
         while ((match = pattern.exec(source))) {
           if (match[1] !== undefined &&
             (minutesFormulaAtEscapedDelimiter(source, match.index) ||
               (match[5] !== undefined && (source[match.index - 1] === "$" || /\s$/.test(match[5]))))) {
+            pattern.lastIndex = match.index + 1;
+            continue;
+          }
+          if (match[10] !== undefined && minutesFormulaAtEscapedDelimiter(source, match.index)) {
             pattern.lastIndex = match.index + 1;
             continue;
           }
@@ -6275,6 +6279,8 @@ SOFTWARE.
             parts.push("<strong>" + renderMinutesInline(match[6]) + "</strong>");
           } else if (match[7] !== undefined) {
             parts.push("<code>" + escapeHtml(match[7]) + "</code>");
+          } else if (match[10] !== undefined) {
+            parts.push("<em>" + renderMinutesInline(match[10]) + "</em>");
           } else {
             try {
               const url = new URL(match[9]);

@@ -3130,6 +3130,11 @@
     .work-calendar-cell:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     .work-calendar-date, .work-calendar-more { font-size: 11px; line-height: 1.2; color: var(--text-soft); }
     .work-calendar-chip { display: block; min-width: 0; padding: 2px 4px; border-radius: 4px; border-left: 2px solid hsl(var(--work-hue) 47% 50%); background: hsl(var(--work-hue) 50% 91%); color: hsl(var(--work-hue) 56% 24%); font-size: 11px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* A second visual cue helps distinguish projects without relying on hue alone. */
+    .work-calendar-chip[data-work-pattern="1"] { background-image: repeating-linear-gradient(135deg, transparent 0 5px, hsl(var(--work-hue) 54% 45% / .18) 5px 6px); }
+    .work-calendar-chip[data-work-pattern="2"] { background-image: radial-gradient(circle, hsl(var(--work-hue) 54% 45% / .26) 0.8px, transparent 1px); background-size: 5px 5px; }
+    .work-calendar-chip[data-work-pattern="3"] { background-image: repeating-linear-gradient(0deg, transparent 0 4px, hsl(var(--work-hue) 54% 45% / .17) 4px 5px); }
+    .work-calendar-chip[data-work-pattern="4"] { background-image: repeating-linear-gradient(90deg, transparent 0 5px, hsl(var(--work-hue) 54% 45% / .17) 5px 6px); }
     .work-calendar-short { display: none; }
     .work-calendar-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; padding-top: 8px; border-top: 1px solid var(--border); }
     .work-calendar-selection .work-calendar-chip { white-space: normal; overflow-wrap: anywhere; }
@@ -4335,51 +4340,68 @@ SOFTWARE.
 
       function workCalendarHues(byDay) {
         const days = new Map();
+        const months = new Map();
         const overlaps = new Map();
-        for (const projects of byDay.values()) {
+        for (const [day, projects] of byDay) {
           const ids = Array.from(projects.keys());
           for (const id of ids) {
             days.set(id, (days.get(id) || 0) + 1);
+            if (!months.has(id)) { months.set(id, new Set()); }
+            months.get(id).add(day.slice(0, 7));
             if (!overlaps.has(id)) { overlaps.set(id, new Map()); }
-            const neighbors = overlaps.get(id);
             for (const other of ids) {
-              if (other !== id) { neighbors.set(other, (neighbors.get(other) || 0) + 1); }
+              if (other !== id) { overlaps.get(id).set(other, (overlaps.get(id).get(other) || 0) + 1); }
             }
           }
         }
-        // One palette for the entire history; prefer existing colors unless
-        // projects sharing days would be difficult to tell apart.
+        // Keep a single palette across months. Separate projects appearing
+        // in the same month even if they never share an individual day.
         const ids = Array.from(days.keys()).sort(function (a, b) {
           return days.get(b) - days.get(a) || (a < b ? -1 : a > b ? 1 : 0);
         });
         const hues = new Map();
+        const floor = Math.min(32, Math.floor(288 / Math.max(1, ids.length)));
         for (const id of ids) {
           const base = workCalendarBaseHue(id);
-          const neighbors = Array.from(overlaps.get(id)).filter(function ([other]) { return hues.has(other); });
+          const neighbors = Array.from(hues.keys(), function (other) {
+            return {
+              hue: hues.get(other),
+              sharedMonth: Array.from(months.get(id)).some(function (month) { return months.get(other).has(month); }),
+              count: overlaps.get(id).get(other) || 0
+            };
+          });
           let best = base;
           let bestPenalty = Infinity;
-          let bestSeparation = -1;
           let bestChange = Infinity;
           for (let candidate = 0; candidate < 360; candidate += 1) {
             let penalty = 0;
-            for (const [other, count] of neighbors) {
-              const target = count >= 2 ? 90 : 65;
-              const shortfall = Math.max(0, target - workCalendarHueDistance(candidate, hues.get(other)));
-              penalty += count * shortfall * shortfall;
+            for (const neighbor of neighbors) {
+              const gap = workCalendarHueDistance(candidate, neighbor.hue);
+              const minimum = Math.max(0, floor - gap);
+              const monthly = neighbor.sharedMonth ? Math.max(0, 55 - gap) : 0;
+              const daily = neighbor.count ? Math.max(0, (neighbor.count >= 2 ? 90 : 65) - gap) : 0;
+              penalty += 100 * minimum * minimum + 4 * monthly * monthly + neighbor.count * daily * daily;
             }
             const change = workCalendarHueDistance(candidate, base);
-            // When we must move a hue, avoid creating another near-duplicate.
-            const separation = candidate === base ? 20 : Math.min(20, ...Array.from(hues.values(), function (hue) { return workCalendarHueDistance(candidate, hue); }));
-            if (penalty < bestPenalty || (penalty === bestPenalty && (separation > bestSeparation || (separation === bestSeparation && change < bestChange)))) {
+            if (penalty < bestPenalty || (penalty === bestPenalty && change < bestChange)) {
               best = candidate;
               bestPenalty = penalty;
-              bestSeparation = separation;
               bestChange = change;
             }
           }
           hues.set(id, best);
         }
         return hues;
+      }
+
+      function workCalendarPattern(id, hues) {
+        if (!hues || !hues.has(id)) { return 0; }
+        // Adjacent hues receive different textures, including across 0/360.
+        const ordered = Array.from(hues.keys()).sort(function (a, b) {
+          return hues.get(a) - hues.get(b) || (a < b ? -1 : a > b ? 1 : 0);
+        });
+        const index = ordered.indexOf(id);
+        return index > 0 && index === ordered.length - 1 && index % 5 === 0 ? 2 : index % 5;
       }
 
       function workCalendarModel(payload) {
@@ -4426,6 +4448,7 @@ SOFTWARE.
       function workCalendarChip(project, compact, hues) {
         const node = document.createElement("span");
         node.className = "work-calendar-chip";
+        node.dataset.workPattern = String(workCalendarPattern(project.id, hues));
         node.style.setProperty("--work-hue", String(hues && hues.has(project.id) ? hues.get(project.id) : workCalendarBaseHue(project.id)));
         if (!compact) { node.textContent = project.name; return node; }
         const full = document.createElement("span");

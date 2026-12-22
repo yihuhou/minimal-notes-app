@@ -4322,6 +4322,66 @@ SOFTWARE.
         return state.remote.enabled && state.remote.token && state.remote.repo && !state.remote.temporary;
       }
 
+      function workCalendarBaseHue(id) {
+        let hash = 2166136306;
+        for (const char of id) { hash = Math.imul(hash ^ char.codePointAt(0), 16777619); }
+        return (hash >>> 0) % 360;
+      }
+
+      function workCalendarHueDistance(a, b) {
+        const difference = Math.abs(a - b);
+        return Math.min(difference, 360 - difference);
+      }
+
+      function workCalendarHues(byDay) {
+        const days = new Map();
+        const overlaps = new Map();
+        for (const projects of byDay.values()) {
+          const ids = Array.from(projects.keys());
+          for (const id of ids) {
+            days.set(id, (days.get(id) || 0) + 1);
+            if (!overlaps.has(id)) { overlaps.set(id, new Map()); }
+            const neighbors = overlaps.get(id);
+            for (const other of ids) {
+              if (other !== id) { neighbors.set(other, (neighbors.get(other) || 0) + 1); }
+            }
+          }
+        }
+        // One palette for the entire history; prefer existing colors unless
+        // projects sharing days would be difficult to tell apart.
+        const ids = Array.from(days.keys()).sort(function (a, b) {
+          return days.get(b) - days.get(a) || (a < b ? -1 : a > b ? 1 : 0);
+        });
+        const hues = new Map();
+        for (const id of ids) {
+          const base = workCalendarBaseHue(id);
+          const neighbors = Array.from(overlaps.get(id)).filter(function ([other]) { return hues.has(other); });
+          let best = base;
+          let bestPenalty = Infinity;
+          let bestSeparation = -1;
+          let bestChange = Infinity;
+          for (let candidate = 0; candidate < 360; candidate += 1) {
+            let penalty = 0;
+            for (const [other, count] of neighbors) {
+              const target = count >= 2 ? 90 : 65;
+              const shortfall = Math.max(0, target - workCalendarHueDistance(candidate, hues.get(other)));
+              penalty += count * shortfall * shortfall;
+            }
+            const change = workCalendarHueDistance(candidate, base);
+            // When we must move a hue, avoid creating another near-duplicate.
+            const separation = candidate === base ? 20 : Math.min(20, ...Array.from(hues.values(), function (hue) { return workCalendarHueDistance(candidate, hue); }));
+            if (penalty < bestPenalty || (penalty === bestPenalty && (separation > bestSeparation || (separation === bestSeparation && change < bestChange)))) {
+              best = candidate;
+              bestPenalty = penalty;
+              bestSeparation = separation;
+              bestChange = change;
+            }
+          }
+          hues.set(id, best);
+        }
+        return hues;
+      }
+
       function workCalendarModel(payload) {
         const byDay = new Map();
         let latestDay = "";
@@ -4340,7 +4400,7 @@ SOFTWARE.
         const parts = new Intl.DateTimeFormat("en", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit" }).formatToParts(new Date());
         const todayMonth = parts.find(function (part) { return part.type === "year"; }).value + "-" + parts.find(function (part) { return part.type === "month"; }).value;
         const latest = latestDay ? latestDay.slice(0, 7) : todayMonth;
-        return { byDay: byDay, first: payload.enabledFrom.slice(0, 7), latest: latest, last: latest > todayMonth ? latest : todayMonth };
+        return { byDay: byDay, hues: workCalendarHues(byDay), first: payload.enabledFrom.slice(0, 7), latest: latest, last: latest > todayMonth ? latest : todayMonth };
       }
 
       function changeWorkCalendarMonth(offset) {
@@ -4363,13 +4423,10 @@ SOFTWARE.
         return chars.slice(0, /[^\x00-\x7F]/.test(name) ? 3 : 4).join("");
       }
 
-      function workCalendarChip(project, compact) {
-        // Colors are keyed to identity (not stage, activity, or month).
-        let hash = 2166136306;
-        for (const char of project.id) { hash = Math.imul(hash ^ char.codePointAt(0), 16777619); }
+      function workCalendarChip(project, compact, hues) {
         const node = document.createElement("span");
         node.className = "work-calendar-chip";
-        node.style.setProperty("--work-hue", String((hash >>> 0) % 360));
+        node.style.setProperty("--work-hue", String(hues && hues.has(project.id) ? hues.get(project.id) : workCalendarBaseHue(project.id)));
         if (!compact) { node.textContent = project.name; return node; }
         const full = document.createElement("span");
         full.className = "work-calendar-full";
@@ -4381,7 +4438,7 @@ SOFTWARE.
         return node;
       }
 
-      function showWorkCalendarSelection(day, projects) {
+      function showWorkCalendarSelection(day, projects, hues) {
         workCalendar.day = day;
         workCalendarGrid.querySelectorAll("button[data-work-day]").forEach(function (button) {
           button.setAttribute("aria-pressed", String(button.dataset.workDay === day));
@@ -4392,7 +4449,7 @@ SOFTWARE.
           const date = document.createElement("time");
           date.dateTime = day;
           date.textContent = day;
-          workCalendarSelection.append(date, ...projects.map(function (project) { return workCalendarChip(project, false); }));
+          workCalendarSelection.append(date, ...projects.map(function (project) { return workCalendarChip(project, false, hues); }));
         }
       }
 
@@ -4458,9 +4515,9 @@ SOFTWARE.
             cell.setAttribute("aria-label", label);
             cell.addEventListener("click", function () {
               const selected = workCalendar.day === day ? "" : day;
-              showWorkCalendarSelection(selected, selected ? projects : []);
+              showWorkCalendarSelection(selected, selected ? projects : [], model.hues);
             });
-            cell.append(...projects.slice(0, maxVisibleProjects).map(function (project) { return workCalendarChip(project, true); }));
+            cell.append(...projects.slice(0, maxVisibleProjects).map(function (project) { return workCalendarChip(project, true, model.hues); }));
             if (projects.length > maxVisibleProjects) {
               const more = document.createElement("span");
               more.className = "work-calendar-more";
@@ -4476,7 +4533,7 @@ SOFTWARE.
           const focusTarget = Array.from(workCalendarGrid.querySelectorAll("[data-work-day]")).find(function (button) { return button.dataset.workDay === focusedDay; });
           if (focusTarget) { focusTarget.focus({ preventScroll: true }); }
         }
-        showWorkCalendarSelection(workCalendar.day, Array.from((model.byDay.get(workCalendar.day) || new Map()).values()));
+        showWorkCalendarSelection(workCalendar.day, Array.from((model.byDay.get(workCalendar.day) || new Map()).values()), model.hues);
         workCalendarStatus.textContent = error ? "更新暂未成功，显示上次保存的内容。" : (hasEntries ? "" : "这个月没有已记录的论文进展。");
         workCalendarStatus.hidden = !workCalendarStatus.textContent;
       }

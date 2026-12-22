@@ -3123,6 +3123,8 @@
     .calendar-deck-tabs button:focus-visible, .calendar-deck-page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     .work-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
     .work-calendar-cell { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; min-height: 64px; padding: 5px; border: 1px solid var(--border); border-radius: 6px; text-align: left; }
+    .work-calendar-cell.dense { gap: 2px; }
+    .work-calendar-day-heading { display: flex; justify-content: space-between; align-items: baseline; }
     .work-calendar-cell.empty { visibility: hidden; }
     button.work-calendar-cell:hover, button.work-calendar-cell[aria-pressed="true"] { border-color: var(--border-strong); background: var(--panel-soft); }
     .work-calendar-cell:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -4396,6 +4398,7 @@ SOFTWARE.
 
       function renderWorkCalendar() {
         if (!workCalendar.open) { return; }
+        const maxVisibleProjects = 3;
         const progress = state.projectProgress;
         const allowed = workCalendarCanRead();
         const payload = allowed && progress.sessionId === state.remote.sessionId ? progress.payload : null;
@@ -4437,12 +4440,15 @@ SOFTWARE.
           const day = month + "-" + String(number).padStart(2, "0");
           const projects = Array.from((model.byDay.get(day) || new Map()).values());
           const cell = document.createElement(projects.length ? "button" : "div");
-          cell.className = "work-calendar-cell";
+          cell.className = "work-calendar-cell" + (projects.length >= maxVisibleProjects ? " dense" : "");
+          const heading = document.createElement("span");
+          heading.className = "work-calendar-day-heading";
           const date = document.createElement("time");
           date.className = "work-calendar-date";
           date.dateTime = day;
           date.textContent = String(number);
-          cell.appendChild(date);
+          heading.appendChild(date);
+          cell.appendChild(heading);
           if (projects.length) {
             hasEntries = true;
             cell.type = "button";
@@ -4454,12 +4460,12 @@ SOFTWARE.
               const selected = workCalendar.day === day ? "" : day;
               showWorkCalendarSelection(selected, selected ? projects : []);
             });
-            cell.append(...projects.slice(0, 2).map(function (project) { return workCalendarChip(project, true); }));
-            if (projects.length > 2) {
+            cell.append(...projects.slice(0, maxVisibleProjects).map(function (project) { return workCalendarChip(project, true); }));
+            if (projects.length > maxVisibleProjects) {
               const more = document.createElement("span");
               more.className = "work-calendar-more";
-              more.textContent = "+" + (projects.length - 2);
-              cell.appendChild(more);
+              more.textContent = "+" + (projects.length - maxVisibleProjects);
+              heading.appendChild(more);
             }
           }
           cells.appendChild(cell);

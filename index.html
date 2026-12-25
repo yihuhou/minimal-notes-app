@@ -12060,8 +12060,21 @@ SOFTWARE.
         projectDashboard.querySelectorAll('details[data-project-id]').forEach(function (details) {
           details.addEventListener("toggle", function () {
             if (!details.isConnected) { return; }
-            if (details.open) { progress.openIds.add(details.dataset.projectId); }
-            else { progress.openIds.delete(details.dataset.projectId); }
+            const id = details.dataset.projectId;
+            if (details.open) { progress.openIds.add(id); }
+            else {
+              progress.openIds.delete(id);
+              if (progress.historyIds.delete(id)) {
+                // Reset the collapsed project's history without rebuilding other cards.
+                // Search-result lists have no history button and remain intact.
+                const history = details.querySelector("[data-project-history]");
+                if (history) {
+                  const rows = details.querySelectorAll(".project-progress-list > .project-progress-entry");
+                  rows.forEach(function (row, index) { if (index >= 3) { row.remove(); } });
+                  history.textContent = "查看全部 " + rows.length + " 条进展";
+                }
+              }
+            }
           });
         });
       }

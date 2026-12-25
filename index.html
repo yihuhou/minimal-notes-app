@@ -3137,7 +3137,12 @@
     .work-calendar-chip[data-work-pattern="3"] { background-image: repeating-linear-gradient(0deg, transparent 0 4px, hsl(var(--work-hue) 54% 45% / .17) 4px 5px); }
     .work-calendar-chip[data-work-pattern="4"] { background-image: repeating-linear-gradient(90deg, transparent 0 5px, hsl(var(--work-hue) 54% 45% / .17) 5px 6px); }
     .work-calendar-short { display: none; }
-    .work-calendar-credit { display: inline-block; margin-right: 2px; font-size: 1.35em; font-weight: 700; line-height: .8; vertical-align: -.06em; }
+    /* A small hollow ring marks exclusive work without competing with the project identity. */
+    .work-calendar-credit { display: inline-block; box-sizing: border-box; flex: 0 0 auto; width: 7px; height: 7px; border: 1.35px solid currentColor; border-radius: 50%; }
+    .work-calendar-chip[data-work-credit] { position: relative; padding-right: 15px; }
+    .work-calendar-chip[data-work-credit] .work-calendar-credit { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: hsl(var(--work-hue) 50% 91%); }
+    .work-calendar-more { display: inline-flex; align-items: center; gap: 3px; }
+    .work-calendar-credit-legend { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin: 0; padding-right: 1px; font-size: 11px; line-height: 1.3; color: var(--text-soft); }
     .work-calendar-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; padding-top: 8px; border-top: 1px solid var(--border); }
     .work-calendar-selection .work-calendar-chip { white-space: normal; overflow-wrap: anywhere; }
     .work-calendar-selection time { color: var(--text-soft); font-size: 12px; }
@@ -3145,7 +3150,9 @@
       .work-calendar-grid { gap: 3px; }
       .work-calendar-cell { padding: 3px 2px; min-height: 59px; }
       .work-calendar-cell .work-calendar-chip { font-size: 10px; padding: 2px; }
-      .work-calendar-credit { margin-right: 1px; }
+      .work-calendar-cell .work-calendar-chip[data-work-credit] { padding-right: 12px; }
+      .work-calendar-chip[data-work-credit] .work-calendar-credit { right: 3px; width: 6px; height: 6px; }
+      .work-calendar-credit-legend { font-size: 10px; }
       .work-calendar-more { font-size: 10px; letter-spacing: -.3px; }
       .work-calendar-full { display: none; }
       .work-calendar-short { display: inline; }
@@ -3200,6 +3207,7 @@
           <p id="workCalendarStatus" class="health-calendar-meta" role="status"></p>
           <button id="workCalendarRetry" class="ghost" type="button" hidden>重试</button>
           <div id="workCalendarGrid" class="work-calendar-grid"></div>
+          <p id="workCalendarCreditLegend" class="work-calendar-credit-legend" hidden><span class="work-calendar-credit" aria-hidden="true"></span><span id="workCalendarCreditLegendText">当天仅有合作者参与</span></p>
           <div id="workCalendarSelection" class="work-calendar-selection" aria-live="polite" hidden></div>
         </section>
 
@@ -3839,6 +3847,8 @@ SOFTWARE.
       const workCalendarPanel = document.getElementById("workCalendarPanel");
       const workCalendarTitle = document.getElementById("workCalendarTitle");
       const workCalendarStatus = document.getElementById("workCalendarStatus");
+      const workCalendarCreditLegend = document.getElementById("workCalendarCreditLegend");
+      const workCalendarCreditLegendText = document.getElementById("workCalendarCreditLegendText");
       const workCalendarRetry = document.getElementById("workCalendarRetry");
       const workCalendarGrid = document.getElementById("workCalendarGrid");
       const workCalendarSelection = document.getElementById("workCalendarSelection");
@@ -4464,6 +4474,13 @@ SOFTWARE.
         return project.name;
       }
 
+      function workCalendarCreditMarker() {
+        const marker = document.createElement("span");
+        marker.className = "work-calendar-credit";
+        marker.setAttribute("aria-hidden", "true");
+        return marker;
+      }
+
       function workCalendarChip(project, compact, hues) {
         const node = document.createElement("span");
         node.className = "work-calendar-chip";
@@ -4471,11 +4488,7 @@ SOFTWARE.
         node.style.setProperty("--work-hue", String(hues && hues.has(project.id) ? hues.get(project.id) : workCalendarBaseHue(project.id)));
         if (!compact) { node.textContent = workCalendarProjectLabel(project); return node; }
         if (project.workCredit) {
-          const marker = document.createElement("span");
-          marker.className = "work-calendar-credit";
-          marker.setAttribute("aria-hidden", "true");
-          marker.textContent = "◇";
-          node.appendChild(marker);
+          node.dataset.workCredit = project.workCredit;
         }
         const full = document.createElement("span");
         full.className = "work-calendar-full";
@@ -4484,6 +4497,7 @@ SOFTWARE.
         short.className = "work-calendar-short";
         short.textContent = workCalendarShortName(project.name);
         node.append(full, short);
+        if (project.workCredit) { node.appendChild(workCalendarCreditMarker()); }
         return node;
       }
 
@@ -4512,6 +4526,7 @@ SOFTWARE.
         workCalendarRetry.hidden = !error;
         if (!payload) {
           workCalendarGrid.replaceChildren();
+          workCalendarCreditLegend.hidden = true;
           showWorkCalendarSelection("", []);
           workCalendarTitle.textContent = "工作月历";
           workCalendarPrevious.disabled = workCalendarNext.disabled = workCalendarLatest.disabled = true;
@@ -4577,7 +4592,8 @@ SOFTWARE.
               const more = document.createElement("span");
               more.className = "work-calendar-more";
               const hiddenCredit = projects.slice(maxVisibleProjects).some(function (project) { return project.workCredit; });
-              more.textContent = (hiddenCredit ? "◇" : "") + "+" + (projects.length - maxVisibleProjects);
+              if (hiddenCredit) { more.appendChild(workCalendarCreditMarker()); }
+              more.appendChild(document.createTextNode("+" + (projects.length - maxVisibleProjects)));
               heading.appendChild(more);
             }
           }
@@ -4591,9 +4607,10 @@ SOFTWARE.
         }
         showWorkCalendarSelection(workCalendar.day, Array.from((model.byDay.get(workCalendar.day) || new Map()).values()), model.hues);
         const status = error ? "更新暂未成功，显示上次保存的内容。" : (hasEntries ? "" : "这个月没有已记录的论文进展。");
-        const legend = hasUnverifiedCredit ? "◇ 该论文当天仅记录了他人的工作" : "◇ 该论文当天仅有合作者参与";
-        workCalendarStatus.textContent = status + (hasCredit ? legend : "");
-        workCalendarStatus.hidden = !workCalendarStatus.textContent;
+        workCalendarStatus.textContent = status;
+        workCalendarStatus.hidden = !status;
+        workCalendarCreditLegendText.textContent = hasUnverifiedCredit ? "当天仅记录他人工作" : "当天仅有合作者参与";
+        workCalendarCreditLegend.hidden = !hasCredit;
       }
 
       async function loadAndRenderHealthCalendar(options) {

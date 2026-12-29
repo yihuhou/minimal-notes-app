@@ -17248,14 +17248,14 @@ SOFTWARE.
           const end = Math.min(source.length, index + match[0].length + 72);
           const context = source.slice(index + match[0].length, end);
           if (hasDateLikeToken(context)) {
-            return context;
+            return { keyword: match[0], text: context };
           }
         }
-        return "";
+        return null;
       }
 
-      function parseAnchorDateFromText(text, referenceNow, relation) {
-        const source = String(text || "");
+      function parseAnchorDateFromText(context, referenceNow, relation) {
+        const source = context.text;
         const now = isValidDate(referenceNow) ? new Date(referenceNow) : new Date();
         const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
@@ -17284,7 +17284,12 @@ SOFTWARE.
 
         const monthDayMatch = source.match(/(?:^|[^\d])(\d{1,2})\s*(?:月|[\/.-])\s*(\d{1,2})\s*(?:日|号)?/);
         if (monthDayMatch) {
-          return new Date(now.getFullYear(), Number(monthDayMatch[1]) - 1, Number(monthDayMatch[2]));
+          const month = Number(monthDayMatch[1]);
+          const day = Number(monthDayMatch[2]);
+          if (relation === "occurrence" && context.keyword.startsWith("下")) {
+            return resolveNextMonthDay(month, day, today);
+          }
+          return new Date(now.getFullYear(), month - 1, day);
         }
 
         const weekdayMatch = source.match(/(上周|上星期|上礼拜|下周|下星期|下礼拜|本周|这周|本星期|这星期|本礼拜|这礼拜)\s*(?:周|星期|礼拜)?\s*([一二三四五六日天])|(?:周|星期|礼拜)\s*([一二三四五六日天])/);
@@ -17303,6 +17308,20 @@ SOFTWARE.
         }
 
         return makeMonthlyOccurrence(now.getFullYear(), now.getMonth(), day, today);
+      }
+
+      function resolveNextMonthDay(month, day, today) {
+        // February 29 can be eight years apart across a non-leap century.
+        const firstYear = today.getFullYear();
+        for (let year = firstYear; year <= firstYear + 8; year += 1) {
+          if (isValidCalendarDateParts(year, month, day)) {
+            const candidate = new Date(year, month - 1, day);
+            if (candidate >= today) {
+              return candidate;
+            }
+          }
+        }
+        return null;
       }
 
       function resolveAnchorWeekdayDate(prefix, weekdayLabel, referenceNow, relation) {

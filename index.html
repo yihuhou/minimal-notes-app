@@ -3998,7 +3998,7 @@ SOFTWARE.
         document.getElementById("journalAchievementToastView").addEventListener("click", showNewJournalAchievements);
         window.addEventListener("focus", function () {
           if (state.localSaveError) { retryLocalSave(); }
-          if (state.filter === "journal") renderJournalAchievements(getCurrentStatsForDisplay());
+          refreshJournalSummary();
         });
         window.addEventListener("beforeunload", function (event) {
           if (state.localSaveError) {
@@ -12465,19 +12465,27 @@ SOFTWARE.
       }
 
       function renderSummary(visible) {
-        const currentStats = getCurrentStatsForDisplay();
         const upcoming = getUpcomingTaskCountState();
-        const totalVisibleCount = Number(currentStats.activeRecords || 0);
         openCount.textContent = upcoming.complete ? String(upcoming.count) : "…";
         openCount.title = upcoming.cached ? "根据已缓存事项按今天重算，等待同步确认" : "";
         updateCalendarDeckLabel(upcoming);
-        renderJournalMilestone(currentStats);
+        renderRecordSummary(visible);
+      }
+
+      // Global stats can arrive between the local render and a focus or award event.
+      function refreshJournalSummary() {
+        if (state.filter === "journal") renderRecordSummary();
+      }
+
+      function renderRecordSummary(visible) {
+        const currentStats = getCurrentStatsForDisplay();
         const journalAchievementModel = renderJournalAchievements(currentStats);
+        renderJournalMilestone(currentStats, journalAchievementModel);
 
         if (state.filter === "journal") {
-          const visibleUserJournalRecords = visible.filter(function (record) {
+          const visibleUserJournalCount = state.search ? (visible || getVisibleRecords()).filter(function (record) {
             return record.type === "journal" && !isGTeacherRecord(record);
-          });
+          }).length : 0;
           const userJournalCount = Number(currentStats.userJournals || 0);
           const gTeacherCount = Number(currentStats.gTeacherJournals || 0);
           const journalWordCount = Number(currentStats.userJournalCharacters || 0);
@@ -12495,7 +12503,7 @@ SOFTWARE.
           }
           const countText = !state.search
             ? "我的日记 " + formatSummaryNumber(userJournalCount) + " 条"
-            : "我的日记共 " + formatSummaryNumber(userJournalCount) + " 条，当前显示 " + formatSummaryNumber(visibleUserJournalRecords.length) + " 条";
+            : "我的日记共 " + formatSummaryNumber(userJournalCount) + " 条，当前显示 " + formatSummaryNumber(visibleUserJournalCount) + " 条";
           const gTeacherText = gTeacherCount
             ? " · G老师 " + formatSummaryNumber(gTeacherCount) + " 条"
             : "";
@@ -12506,6 +12514,7 @@ SOFTWARE.
         summaryText.title = "";
         if (state.filter === "projects") { summaryText.textContent = ""; return; }
         if (state.filter === "minutes") { summaryText.textContent = "当前显示 " + visible.length + " 条纪要"; return; }
+        const totalVisibleCount = Number(currentStats.activeRecords || 0);
         summaryText.textContent = "共 " + totalVisibleCount + " 条，当前显示 " + visible.length + " 条";
       }
 
@@ -12749,7 +12758,7 @@ SOFTWARE.
         }
         toast.hidden = false;
         document.getElementById("journalAchievementToastText").replaceChildren(content);
-        renderJournalAchievements(getCurrentStatsForDisplay());
+        refreshJournalSummary();
         if (!catchupModel) saveJournalAchievementCheckpoint();
       }
 
@@ -13040,7 +13049,7 @@ SOFTWARE.
         return card;
       }
 
-      function renderJournalMilestone(currentStats) {
+      function renderJournalMilestone(currentStats, achievementModel) {
         if (!journalMilestone) {
           return;
         }
@@ -13055,7 +13064,7 @@ SOFTWARE.
         }
 
         const currentCharacters = Number(currentStats.userJournalCharacters || 0);
-        const total = historical.characters + currentCharacters;
+        const total = achievementModel ? achievementModel.metrics.totalCharacters : historical.characters + currentCharacters;
         journalMilestoneTotal.textContent = formatSummaryNumber(total);
         journalMilestoneBreakdown.textContent = "";
         ["历史日记 " + formatSummaryNumber(historical.characters) + " 字",

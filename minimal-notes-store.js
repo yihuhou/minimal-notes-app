@@ -1200,11 +1200,21 @@
   function parseMinutesRecord(record) {
     if (!record || record.type !== "idea") return null;
     const match = String(record.text || "").replace(/\r\n/g, "\n").match(
-      /^【纪要】([^\n]+)\n发生日期：(\d{4}-\d{2}-\d{2})\n纪要类型：(录音|谈话|日程|邮件|讨论)\n关联日程：([^\n]*)\n来源说明：([^\n]*)\n(?:核实状态：(未核实|已核实)\n)?\n([\s\S]+)$/
+      /^【纪要】([^\n]+)\n发生日期：(\d{4}-\d{2}-\d{2})\n纪要类型：(录音|谈话|日程|邮件|讨论|录音选段纪要)\n关联日程：([^\n]*)\n来源说明：([^\n]*)\n(?:核实状态：(未核实|已核实)\n)?\n([\s\S]+)$/
     );
     if (!match) return null;
     const date = new Date(match[2] + "T12:00:00Z");
     if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== match[2]) return null;
+    // Keep historical imports and trash restores read-only, with their original integrity checks.
+    if (match[3] !== "录音选段纪要" && (/^minutes-excerpt-[1-9][0-9]{0,19}$/.test(record.id)
+      || /^excerpt-(?:ai-)?v1;recordingId=/.test(match[5]))) return null;
+    if (match[3] === "录音选段纪要") {
+      const refs = /^(excerpt-v1;recordingId=([1-9][0-9]{0,19});evidence=[a-f0-9]{64};human=[a-f0-9]{64};dot=[a-f0-9]{64};approval=[a-f0-9]{64});integrity=([a-f0-9]{64})$/.exec(match[5])
+        || /^(excerpt-ai-v1;recordingId=([1-9][0-9]{0,19});evidence=[a-f0-9]{64};officeAI=[a-f0-9]{64};dotAI=[a-f0-9]{64};approval=[a-f0-9]{64});integrity=([a-f0-9]{64})$/.exec(match[5]);
+      if (!refs || record.id !== "minutes-excerpt-" + refs[2] || record.typeLock !== "idea"
+        || match[4] || match[6] !== "未核实" || !match[7].startsWith("## ")
+        || refs[3] !== sha256(JSON.stringify([refs[1], match[1], match[2], match[7]]))) return null;
+    }
     const timing = parseMinutesTiming(match[5], match[3]);
     return { title: match[1], date: match[2], kind: match[3], meetingId: match[4], source: match[5],
       verification: match[6] || "未核实", body: match[7], ...timing };
@@ -2957,15 +2967,54 @@
     const opts = options || {};
     const loaded = readRepositoryPayload(repoRoot, opts);
     if (loaded.format === "v3") {
+      if (opts.baselineLayout) throw Object.assign(new Error("Verified baseline reconciliation requires v4."), { code: "BASELINE_V4_REQUIRED" });
       const legacyPath = modules.path.join(repoRoot, opts.legacyPath || "minimal-notes-records.json");
       writeJsonUtf8(legacyPath, payload);
       return { format: "v3", payload: payload, writes: [{ role: "legacy", path: opts.legacyPath || "minimal-notes-records.json" }] };
     }
-    const reconciled = reconcileV3Payload(loaded.layout, payload, {
+    let baseline = loaded.layout;
+    if (opts.baselineLayout) {
+      if (!validateV4Layout(opts.baselineLayout).valid
+        || typeof opts.expectedLayoutHash !== "string"
+        || sha256(stableStringify(loaded.layout)) !== opts.expectedLayoutHash) {
+        throw Object.assign(new Error("Verified baseline requires a valid complete v4 and an unchanged local layout."), { code: "BASELINE_LOCAL_LAYOUT_CHANGED" });
+      }
+      baseline = opts.baselineLayout;
+    }
+    const reconciled = reconcileV3Payload(baseline, payload, {
       now: opts.now || payload.savedAt || new Date().toISOString(),
       baseHeadByRecord: opts.baseHeadByRecord || {}
     });
-    reconciled.writes.forEach(function (write) {
+    let localWrites = reconciled.writes;
+    if (opts.baselineLayout) {
+      if (!validateV4Layout(reconciled.layout).valid) {
+        throw new Error("Reconciled baseline layout is invalid.");
+      }
+      const frozen = new Set([loaded.layout, baseline].flatMap(function (layout) {
+        return ["snapshots", "revisions", "trash"].flatMap(function (kind) {
+          return (layout.manifest[kind] || []).filter(function (item) { return item.mutable === false; }).map(function (item) { return item.path; });
+        });
+      }));
+      const rank = { revision: 0, trash: 1, snapshot: 2, index: 3, manifest: 4, hot: 5 };
+      localWrites = [];
+      const paths = new Set(Object.keys(loaded.layout.files).concat(Object.keys(reconciled.layout.files)));
+      paths.forEach(function (relativePath) {
+        const before = loaded.layout.files[relativePath], after = reconciled.layout.files[relativePath];
+        if (stableStringify(before || null) === stableStringify(after || null)) return;
+        const full = modules.path.resolve(repoRoot, relativePath);
+        if (!full.startsWith(modules.path.resolve(repoRoot) + modules.path.sep) || frozen.has(relativePath)) {
+          throw Object.assign(new Error("Baseline reconciliation cannot replace a frozen file or leave the repository."), { code: "BASELINE_FROZEN_FILE_CONFLICT" });
+        }
+        const kind = (after || before).kind;
+        const role = relativePath === reconciled.layout.manifestPath ? "manifest"
+          : relativePath === reconciled.layout.manifest.hot.path ? "hot"
+          : kind === "revisions" ? "revision" : kind === "trash" ? "trash"
+          : kind === "record-index" ? "index" : kind === "snapshots" ? "snapshot" : "index";
+        localWrites.push(after ? { role: role, path: relativePath, value: after } : { role: role, path: relativePath, delete: true });
+      });
+      localWrites.sort(function (a, b) { return rank[a.role] - rank[b.role] || a.path.localeCompare(b.path); });
+    }
+    localWrites.forEach(function (write) {
       const fullPath = modules.path.join(repoRoot, write.path);
       if (write.delete) {
         if (modules.fs.existsSync(fullPath)) {
@@ -2979,6 +3028,7 @@
       format: "v4",
       payload: reconciled.payload,
       writes: reconciled.writes,
+      ...(opts.baselineLayout ? { localWrites: localWrites } : {}),
       newRevisions: reconciled.newRevisions,
       manifestChanged: reconciled.manifestChanged
     };

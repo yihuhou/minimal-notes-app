@@ -3699,6 +3699,7 @@ SOFTWARE.
         journal: "日记"
       };
       const RECORD_TYPES = Object.keys(TYPE_LABELS);
+      const DAILY_RECURRENCE_PATTERN = /(?:每天|每日|天天|\bdaily\b|\bevery day\b)/i;
       const CREATE_STATUS_MESSAGES = {
         todo: "已保存为待办。",
         meeting: "已保存为日程。",
@@ -11087,10 +11088,15 @@ SOFTWARE.
           merged.dotRecorded = true;
         }
         merged.history = mergeHistoryEntryLists(left.history, right.history, merged);
-        merged.recurrenceCompletions = mergeRecurrenceCompletionEntries(
-          left.recurrenceCompletions,
-          right.recurrenceCompletions
-        );
+        // A one-off correction can explicitly clear occurrences from an older cached series.
+        const clearedOccurrences = winner.recurrence === null
+          && Array.isArray(winner.recurrenceCompletions) && winner.recurrenceCompletions.length === 0;
+        if (!clearedOccurrences) {
+          merged.recurrenceCompletions = mergeRecurrenceCompletionEntries(
+            left.recurrenceCompletions,
+            right.recurrenceCompletions
+          );
+        }
         return normalizeImportedRecord(merged) || merged;
       }
 
@@ -14177,7 +14183,7 @@ SOFTWARE.
           new RegExp("每(?:个)?月\\s*(?:" + monthDayListToken + "|底|末)", "g"),
           new RegExp("每月\\s*(?:" + monthDayListToken + "|底|末)", "g"),
           /每(?:周|星期|礼拜)\s*(?:(?:周|星期|礼拜)?[一二三四五六日天末]\s*[、,，和及]?\s*)+/g,
-          /(?:每天|每日|天天|\bdaily\b|\bevery day\b)/gi,
+          new RegExp(DAILY_RECURRENCE_PATTERN.source, "gi"),
           new RegExp("每(?:隔)?\\s*" + numberToken + "\\s*(?:天|日|周|星期|礼拜|个月|月|年)", "g"),
           /每(?:周|星期|礼拜|个月|月|年|年度)/g,
           /每月/g
@@ -16030,10 +16036,14 @@ SOFTWARE.
         return rangeInfo ? rangeInfo.end : null;
       }
 
+      function getTimeRangePatternSource() {
+        const periodTimePattern = "(?:" + getTimePeriodPatternSource() + ")?\\s*" + getTimeFragmentPatternSource();
+        return "(" + periodTimePattern + ")\\s*(?:到|至|[-‐‑‒–—―−－~～])\\s*(" + periodTimePattern + ")";
+      }
+
       function extractTimeRangeInfoFromText(text) {
         const source = String(text || "");
-        const periodTimePattern = "(?:" + getTimePeriodPatternSource() + ")?\\s*" + getTimeFragmentPatternSource();
-        const rangeMatch = source.match(new RegExp("(" + periodTimePattern + ")\\s*(?:到|至|[-‐‑‒–—―−－~～])\\s*(" + periodTimePattern + ")"));
+        const rangeMatch = source.match(new RegExp(getTimeRangePatternSource()));
         if (!rangeMatch) {
           return null;
         }
@@ -16509,7 +16519,7 @@ SOFTWARE.
           return "";
         }
 
-        const timeInfo = parseTimeFromText(text);
+        const timeInfo = parseTimeFromText(stripDailyOpeningHours(text));
         if (timeInfo.matched) {
           date.setHours(timeInfo.hours, timeInfo.minutes, 0, 0);
         } else if (timeInfo.defaultHours != null) {
@@ -16523,8 +16533,24 @@ SOFTWARE.
         return date.toISOString();
       }
 
-      function extractRecurrenceInfo(text) {
+      // Use the same scheduling text for the date and the repeat rule. Keep the original for display.
+      function stripDailyOpeningHours(text) {
         const source = String(text || "").trim();
+        if (!DAILY_RECURRENCE_PATTERN.test(source)
+          || !(/开放|营业|办公时间|服务时间|受理时间/.test(source)
+            || (hasExplicitCalendarDateToken(source) && isDeadlineHintText(source)))) {
+          return source;
+        }
+
+        const hours = new RegExp(DAILY_RECURRENCE_PATTERN.source
+          + "\\s*(?:(?:开放|营业|办公|服务|受理)(?:时间|时段)?\\s*[为是:：]?\\s*)?"
+          + getTimeRangePatternSource()
+          + "(?=\\s*(?:开放|营业|[，,。；;）)\\n]|$))", "gi");
+        return source.replace(hours, " ").trim();
+      }
+
+      function extractRecurrenceInfo(text) {
+        const source = stripDailyOpeningHours(text);
         if (!source) {
           return null;
         }
@@ -16598,7 +16624,7 @@ SOFTWARE.
           }
         }
 
-        if (/(?:每天|每日|天天|\bdaily\b|\bevery day\b)/i.test(source)) {
+        if (DAILY_RECURRENCE_PATTERN.test(source)) {
           return normalizeRecurrenceInfo({
             frequency: "daily",
             interval: 1,
@@ -17653,7 +17679,7 @@ SOFTWARE.
       }
 
       function extractNaturalDateInfo(text, referenceNow) {
-        const source = String(text || "").trim();
+        const source = stripDailyOpeningHours(text);
         if (!source) {
           return { hasTemporalHint: false, eventAt: "", date: null };
         }
@@ -18572,7 +18598,9 @@ SOFTWARE.
           ? new Date(record.updatedAt).toISOString()
           : (headRevisionAt || createdAt);
         const importedRecurrence = isPassiveRecord({ type: type }) ? null : normalizeRecurrenceInfo(record.recurrence);
-        const inferredRecurrence = isPassiveRecord({ type: type }) ? null : extractRecurrenceInfo(text);
+        // Explicit null means one-off. Legacy records without the field still need inference.
+        const inferredRecurrence = isPassiveRecord({ type: type }) || record.recurrence === null
+          ? null : extractRecurrenceInfo(text);
         const recurrence = shouldUseRicherInferredRecurrence(importedRecurrence, inferredRecurrence)
           ? inferredRecurrence
           : (importedRecurrence || inferredRecurrence);

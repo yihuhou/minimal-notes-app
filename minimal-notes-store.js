@@ -593,6 +593,13 @@
     const replacementDescriptors = [];
     const replacementFiles = {};
     const replacedPaths = Object.keys(idsByPath).sort();
+    const missingPaths = replacedPaths.filter(function (pathValue) { return !layout.files[pathValue]; });
+    if (missingPaths.length) {
+      const error = new Error("The affected record index shard must be loaded before committing: "
+        + missingPaths.join(", ") + ".");
+      error.missingRecordIndexIds = missingPaths.flatMap(function (pathValue) { return idsByPath[pathValue]; });
+      throw error;
+    }
     const deletedPaths = [];
     const hex = "0123456789abcdef";
 
@@ -620,9 +627,6 @@
     replacedPaths.forEach(function (pathValue) {
       const descriptor = normalizedLayout.shards.find(function (item) { return item.path === pathValue; });
       const envelope = layout.files[pathValue];
-      if (!descriptor || !envelope) {
-        throw new Error("The affected record index shard must be loaded before committing: " + pathValue + ".");
-      }
       const validation = validateRecordIndexEnvelope(manifest, descriptor, envelope);
       if (!validation.valid) {
         throw new Error(validation.errors.join(" "));

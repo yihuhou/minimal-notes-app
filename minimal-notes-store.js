@@ -1026,13 +1026,15 @@
     return G_TEACHER_ID_PATTERN.test(id) || text.endsWith(G_TEACHER_SIGNATURE);
   }
 
+  // Shanghai midnight + 5 hours is 21:00 UTC on the preceding date.
+  const JOURNAL_DAY_OFFSET_MS = (8 - 5) * 3600000;
+
   function journalDayKey(record) {
     const createdAt = normalizeIso(record && record.createdAt);
     if (!createdAt) {
       return "";
     }
-    const chinaJournalOffsetMs = 3 * 60 * 60 * 1000;
-    return new Date(new Date(createdAt).getTime() + chinaJournalOffsetMs).toISOString().slice(0, 10);
+    return new Date(new Date(createdAt).getTime() + JOURNAL_DAY_OFFSET_MS).toISOString().slice(0, 10);
   }
 
   function countTextCharacters(value) {
@@ -3040,6 +3042,8 @@
 
   return {
     DOT_RECORDED_SUPPORTED: true,
+    JOURNAL_DAY_OFFSET_MS,
+    journalDayKey,
     DEFAULT_RECORD_INDEX_LAYOUT: clone(DEFAULT_RECORD_INDEX_LAYOUT),
     DEFAULT_SNAPSHOT_POLICY: clone(DEFAULT_SNAPSHOT_POLICY),
     RECORD_TYPES: RECORD_TYPES.slice(),
